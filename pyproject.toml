@@ -22,7 +22,7 @@ classifiers = [
 dynamic = ["version"]
 
 [project.optional-dependencies]
-dev = ["ruff==0.17.3", "mypy==2.4.1"]
+dev = ["ruff==0.17.8", "mypy==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/kdamiani/eac-fuel-price"
