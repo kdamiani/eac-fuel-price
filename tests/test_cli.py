@@ -124,10 +124,42 @@ class UsageTest(unittest.TestCase):
             ["--ha-token-file", "token"],
             ["--entity", "input_number.x"],
             ["--notify-command", "true"],
+            ["--notify-timeout", "5"],
             ["--dry-run"],
         ):
             with self.subTest(argv=argv):
                 self.assert_usage_error(argv, f"{argv[0]} only makes sense together with --ha-url")
+
+    def test_the_notify_time_needs_a_notify_command(self) -> None:
+        self.assert_usage_error(
+            ["--ha-url", "http://ha.local:8123", "--notify-timeout", "5"],
+            "--notify-timeout only makes sense together with --notify-command",
+        )
+
+    def test_the_notify_time_must_be_a_whole_number_from_1_to_600(self) -> None:
+        for value in ("0", "601", "-1", "1.5", "abc", ""):
+            with self.subTest(value=value):
+                self.assert_usage_error(
+                    ["--ha-url", "http://ha.local:8123", "--notify-command", "true", "--notify-timeout", value],
+                    "--notify-timeout: must be a whole number of seconds from 1 to 600",
+                )
+        for value in ("1", "600"):
+            with self.subTest(value=value):
+                result = call(
+                    [
+                        "--tariff",
+                        str(EXAMPLE_TARIFF),
+                        "--ha-url",
+                        "http://ha.local:8123",
+                        "--notify-command",
+                        "true",
+                        "--notify-timeout",
+                        value,
+                        "--source-url",
+                        "http://127.0.0.1:9",
+                    ]
+                )
+                self.assertNotIn("--notify-timeout", result.err)
 
     def test_urls_that_cannot_work_stop_before_anything_is_fetched(self) -> None:
         cases = (
@@ -503,6 +535,24 @@ class FailureTest(unittest.TestCase):
 class NotifyTest(unittest.TestCase):
     def test_the_command_has_a_minute(self) -> None:
         self.assertEqual(cli.NOTIFY_SECONDS, 60)
+        self.assertEqual(cli.MAX_NOTIFY_SECONDS, 600)
+
+    def test_the_time_for_the_command_can_be_raised(self) -> None:
+        notify = shlex.join([sys.executable, "-c", "import time; time.sleep(1.5)"])
+        with FakeServer() as server, mock.patch.object(cli, "NOTIFY_SECONDS", 0.5):
+            short = run(server, "--ha-url", server.url, "--notify-command", notify)
+        with FakeServer() as server, mock.patch.object(cli, "NOTIFY_SECONDS", 0.5):
+            longer = run(server, "--ha-url", server.url, "--notify-command", notify, "--notify-timeout", "5")
+        self.assertEqual(short.code, 1)
+        self.assertIn("did not finish within 0.5 seconds", short.err)
+        self.assertEqual(longer.code, 0, longer.err)
+
+    def test_the_time_for_the_command_can_be_lowered(self) -> None:
+        notify = shlex.join([sys.executable, "-c", "import time; time.sleep(30)"])
+        with FakeServer() as server:
+            result = run(server, "--ha-url", server.url, "--notify-command", notify, "--notify-timeout", "1")
+        self.assertEqual(result.code, 1)
+        self.assertIn("did not finish within 1 seconds", result.err)
 
     def test_a_failing_command_fails_the_run_after_the_price_was_written(self) -> None:
         notify = shlex.join([sys.executable, "-c", "raise SystemExit(3)", "--password=hunter2"])

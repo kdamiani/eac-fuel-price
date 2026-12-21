@@ -28,6 +28,7 @@ from eac_fuel_price.tariff import fuel_cents_in, load_tariff, price_per_kwh
 DEFAULT_ENTITY = "input_number.electricity_price_kwh"
 CHANGE_THRESHOLD = Decimal("0.00005")
 NOTIFY_SECONDS = 60
+MAX_NOTIFY_SECONDS = 600
 WARN_BEHIND_MONTHS = 2
 
 
@@ -67,6 +68,16 @@ def _command(text: str) -> list[str]:
     if not argv:
         raise argparse.ArgumentTypeError("must not be empty")
     return argv
+
+
+def _seconds(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number of seconds from 1 to {MAX_NOTIFY_SECONDS}") from None
+    if not 1 <= value <= MAX_NOTIFY_SECONDS:
+        raise argparse.ArgumentTypeError(f"must be a whole number of seconds from 1 to {MAX_NOTIFY_SECONDS}")
+    return value
 
 
 def _percent(text: str) -> float:
@@ -110,6 +121,12 @@ def _parser() -> argparse.ArgumentParser:
         type=_command,
         help="command run with a short message on stdin whenever the price changes",
     )
+    parser.add_argument(
+        "--notify-timeout",
+        type=_seconds,
+        metavar="SECONDS",
+        help=f"how long the notify command may run (default {NOTIFY_SECONDS}, at most {MAX_NOTIFY_SECONDS})",
+    )
     parser.add_argument("--dry-run", action="store_true", help="read Home Assistant but change nothing")
     return parser
 
@@ -138,19 +155,19 @@ def _token(path: Path | None) -> str:
     return token
 
 
-def _notify(argv: list[str], message: str) -> None:
+def _notify(argv: list[str], message: str, seconds: float) -> None:
     program = argv[0]
     # The command gets everything but the token: a notify script that logs its environment must not leak it.
     environment = {name: value for name, value in os.environ.items() if name != "HA_TOKEN"}
     try:
-        subprocess.run(argv, input=message, text=True, check=True, timeout=NOTIFY_SECONDS, env=environment)  # noqa: S603
+        subprocess.run(argv, input=message, text=True, check=True, timeout=seconds, env=environment)  # noqa: S603
     except subprocess.CalledProcessError as error:
         raise CliError(
             f"the price was written, but the notify command {program!r} failed with exit status {error.returncode}"
         ) from None
     except subprocess.TimeoutExpired:
         raise CliError(
-            f"the price was written, but the notify command {program!r} did not finish within {NOTIFY_SECONDS} seconds"
+            f"the price was written, but the notify command {program!r} did not finish within {seconds:g} seconds"
         ) from None
     except OSError as error:
         raise CliError(
@@ -222,6 +239,7 @@ def _run(args: argparse.Namespace) -> int:
             args.notify_command,
             f"Electricity price updated: {_text(current)} -> {price:.4f} EUR/kWh\n"
             f"Fuel adjustment {label}: {adjustment.cents_per_kwh:.4f} c/kWh\n",
+            NOTIFY_SECONDS if args.notify_timeout is None else args.notify_timeout,
         )
     return 0
 
@@ -234,10 +252,13 @@ def main(argv: list[str] | None = None) -> int:
             ("--ha-token-file", args.ha_token_file is not None),
             ("--entity", args.entity is not None),
             ("--notify-command", args.notify_command is not None),
+            ("--notify-timeout", args.notify_timeout is not None),
             ("--dry-run", args.dry_run),
         ):
             if given:
                 parser.error(f"{flag} only makes sense together with --ha-url")
+    if args.notify_timeout is not None and args.notify_command is None:
+        parser.error("--notify-timeout only makes sense together with --notify-command")
     try:
         return _run(args)
     except EacFuelPriceError as error:

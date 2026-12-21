@@ -130,9 +130,11 @@ why this tool writes to an `input_number`.
 
 ### Notifications
 
-`--notify-command` runs a command whenever the price changes and passes a two-line message on its standard input. The
-command is split like a shell would split it but is not run through a shell, so quote the arguments you need. It gets
-60 seconds and your environment without `HA_TOKEN`.
+`--notify-command` runs a command whenever the price changes and passes a two-line message on its standard input:
+`Electricity price updated: <old> -> <new> EUR/kWh` (`<old>` is `unknown` when the helper had no value) and
+`Fuel adjustment <month>: <value> c/kWh`. The command is split like a shell would split it but is not run through a
+shell, so quote the arguments you need. It gets 60 seconds (`--notify-timeout SECONDS` changes that, from 1 to 600)
+and your environment without `HA_TOKEN`.
 
 ```
 --notify-command "/usr/local/bin/send-message --to me"
