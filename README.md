@@ -40,9 +40,10 @@ helper keeps its old value.
 - The rows of your voltage level run month by month, oldest first, and there is exactly one table with these columns.
 - The price column is in cent/kWh, the number is written the way the EAC writes it (`9,6314`), and it lies between -50
   and 100.
-- It does not differ from the month before by more than 50 percent, or by 1 cent/kWh if that is more. A shifted comma or a
-  placeholder `0,00` fails here. If the EAC really changes the value that much, run once with `--max-change 100` (or
-  another percentage). If the table has only one month with a value, there is no month before; the tool then compares
+- It is no more than five times, and no less than a fifth, of the month before, or differs from it by no more than
+  1 cent/kWh. A shifted comma (a factor of 10) or a placeholder `0,00` fails here, the real moves of 2026 (down to a
+  third in May, up by half in June) do not. If the EAC really changes the value that much, run once with
+  `--max-factor 8` (or another factor above 1). If the table has only one month with a value, there is no month before; the tool then compares
   with the price that Home Assistant holds now, taken back to a fuel adjustment with your tariff. An empty or unknown
   helper has nothing to compare, so the value is taken as it is, apart from the other checks.
 - The newest month is at most three months behind the current date (or one month ahead, because the table already lists
@@ -178,7 +179,7 @@ Typical reasons:
 
 - `layout changed: ...`: the EAC changed the page, or it was cut off. Open an issue and attach the page's table.
 - `fuel adjustment jumped from X to Y c/kWh`: see "What it refuses to use". Check the EAC page; if the new value is
-  right, run with `--max-change`.
+  right, run with `--max-factor`.
 - `the newest value is for <month>, which is not close to today's month`: the EAC has not updated the page, or the clock
   of your machine is wrong. The same page two months behind only produces a warning.
 - `implausible fuel adjustment` or `implausible price`: the value was outside what the tool accepts and was not used.

@@ -177,25 +177,40 @@ class ValueChecksTest(unittest.TestCase):
         self.assert_fails(html, "no longer in cent/kWh")
 
     def test_the_largest_allowed_change_passes_and_one_step_more_does_not(self) -> None:
-        # 50 percent of 10 is 5, so 15 passes and 15.1 does not
-        self.assertEqual(run(*months(["10,0", "15,0"])).cents_per_kwh, 15.0)
-        self.assert_fails(page(*months(["10,0", "15,1"])), "jumped from 10.0 to 15.1")
-        self.assertEqual(run(*months(["10,0", "5,0"])).cents_per_kwh, 5.0)
-        self.assert_fails(page(*months(["10,0", "4,9"])), "jumped from 10.0 to 4.9")
+        # a factor of 5: 10 may become 50 or 2, but not 50.1 or 1.9
+        self.assertEqual(run(*months(["10,0", "50,0"])).cents_per_kwh, 50.0)
+        self.assert_fails(page(*months(["10,0", "50,1"])), "jumped from 10.0 to 50.1")
+        self.assertEqual(run(*months(["10,0", "2,0"])).cents_per_kwh, 2.0)
+        self.assert_fails(page(*months(["10,0", "1,9"])), "jumped from 10.0 to 1.9")
+
+    def test_the_real_moves_of_2026_pass_and_a_shifted_comma_does_not(self) -> None:
+        # May 2026 (7.4165 to 2.3796) and June 2026 (2.3796 to 3.6074) are in the EAC table
+        self.assertEqual(run(*months(["7,4165", "2,3796"])).cents_per_kwh, 2.3796)
+        self.assertEqual(run(*months(["2,3796", "3,6074"])).cents_per_kwh, 3.6074)
+        self.assert_fails(page(*months(["9,7312", "0,97312"])), "jumped from 9.7312 to 0.97312")
+        self.assert_fails(page(*months(["9,7312", "97,312"])), "jumped from 9.7312 to 97.312")
 
     def test_the_allowed_change_of_a_negative_value_is_measured_by_its_size(self) -> None:
-        self.assertEqual(run(*months(["-10,0", "-14,0"])).cents_per_kwh, -14.0)
-        self.assert_fails(page(*months(["-10,0", "-15,5"])), "jumped from -10.0 to -15.5")
+        self.assertEqual(run(*months(["-9,0", "-45,0"])).cents_per_kwh, -45.0)
+        self.assert_fails(page(*months(["-9,0", "-45,1"])), "jumped from -9.0 to -45.1")
+        self.assertEqual(run(*months(["-10,0", "-2,0"])).cents_per_kwh, -2.0)
+        self.assert_fails(page(*months(["-10,0", "-1,9"])), "jumped from -10.0 to -1.9")
+
+    def test_a_change_of_sign_is_refused(self) -> None:
+        self.assert_fails(page(*months(["3,0", "-3,0"])), "jumped from 3.0 to -3.0")
+        self.assert_fails(page(*months(["-3,0", "3,0"])), "jumped from -3.0 to 3.0")
 
     def test_small_values_may_change_by_one_cent(self) -> None:
         self.assertEqual(run(*months(["0,5", "1,5"])).cents_per_kwh, 1.5)
-        self.assert_fails(page(*months(["0,5", "1,6"])), "jumped")
+        self.assertEqual(run(*months(["-0,5", "0,5"])).cents_per_kwh, 0.5)
+        self.assert_fails(page(*months(["0,2", "1,3"])), "jumped")
+        self.assert_fails(page(*months(["-0,5", "0,6"])), "jumped")
 
     def test_the_allowed_change_can_be_set(self) -> None:
-        html = page(*months(["10,0", "19,0"]))
-        self.assert_fails(html, "run again with --max-change")
-        self.assertEqual(run(*months(["10,0", "19,0"]), max_change=100).cents_per_kwh, 19.0)
-        self.assert_fails(html, "jumped", max_change=80)
+        html = page(*months(["10,0", "60,0"]))
+        self.assert_fails(html, "run again with --max-factor")
+        self.assertEqual(run(*months(["10,0", "60,0"]), max_factor=6).cents_per_kwh, 60.0)
+        self.assert_fails(html, "jumped", max_factor=5.9)
 
     def test_a_single_row_has_nothing_to_compare_with_but_must_be_plausible(self) -> None:
         self.assertEqual(run(*months(["7,5"])).cents_per_kwh, 7.5)
@@ -225,20 +240,36 @@ class CheckChangeTest(unittest.TestCase):
     def test_a_change_of_exactly_one_cent_is_allowed_whatever_the_floats_say(self) -> None:
         self.assertGreater(abs(2.2 - 1.2), 1.0)  # the reason for Decimal: as floats this looks like more than 1.0
         eac.check_change(1.2, 2.2, 50)
-        eac.check_change(2.2, 1.2, 50)
-        with self.assertRaisesRegex(EacError, "jumped from 1.2 to 2.3 c/kWh"):
-            eac.check_change(1.2, 2.3, 50)
+        eac.check_change(2.2, 1.2, 5)
+        eac.check_change(1.2, 2.2, 5)
+        # 1.1 - 0.1 is 1.0000000000000000833 with binary floats, and a factor of 11 is far beyond the limit
+        eac.check_change(0.1, 1.1, 5)
+        eac.check_change(1.1, 0.1, 5)
+        with self.assertRaisesRegex(EacError, "jumped from 0.4 to 1.5 c/kWh"):
+            eac.check_change(0.4, 1.5, 2)
 
-    def test_the_percent_limit_applies_above_one_cent(self) -> None:
-        eac.check_change(10.0, 15.0, 50)
-        with self.assertRaisesRegex(EacError, "jumped from 10.0 to 15.1 c/kWh"):
-            eac.check_change(10.0, 15.1, 50)
+    def test_the_factor_limit_applies_above_one_cent(self) -> None:
+        eac.check_change(10.0, 50.0, 5)
+        eac.check_change(50.0, 10.0, 5)
+        eac.check_change(10.0, 2.0, 5)
+        eac.check_change(2.0, 10.0, 5)
+        for before, after in ((10.0, 50.1), (50.1, 10.0), (10.0, 1.9), (1.9, 10.0)):
+            with (
+                self.subTest(before=before, after=after),
+                self.assertRaisesRegex(EacError, f"jumped from {before} to {after} c/kWh"),
+            ):
+                eac.check_change(before, after, 5)
+
+    def test_the_factor_can_be_a_fraction(self) -> None:
+        eac.check_change(10.0, 25.0, 2.5)
+        with self.assertRaises(EacError):
+            eac.check_change(10.0, 25.1, 2.5)
 
     def test_the_message_says_what_was_compared(self) -> None:
-        with self.assertRaisesRegex(EacError, r"\(the month before\).*\(50 percent\).*--max-change"):
-            eac.check_change(1.0, 9.0, 50)
+        with self.assertRaisesRegex(EacError, r"\(the month before\).*factor of 5; if.*--max-factor"):
+            eac.check_change(1.0, 9.0, 5)
         with self.assertRaisesRegex(EacError, r"\(what Home Assistant holds\)"):
-            eac.check_change(1.0, 9.0, 50, "what Home Assistant holds")
+            eac.check_change(1.0, 9.0, 5, "what Home Assistant holds")
 
 
 class CalendarTest(unittest.TestCase):
@@ -353,7 +384,7 @@ class LimitsTest(unittest.TestCase):
     def test_the_limits_the_readme_names(self) -> None:
         self.assertEqual(eac.MAX_PAGE_BYTES, 2 * 1024 * 1024)
         self.assertEqual(eac.FETCH_SECONDS, 60)
-        self.assertEqual(eac.DEFAULT_MAX_CHANGE, 50)
+        self.assertEqual(eac.DEFAULT_MAX_FACTOR, 5)
         self.assertEqual(eac.MIN_ALLOWED_CHANGE, 1.0)
         self.assertEqual(eac.MAX_BEHIND_MONTHS, 3)
 

@@ -7,7 +7,7 @@ price per kWh from a tariff file, and keeps a Home Assistant `input_number` help
 the helper back. An optional command is run when the price changes, with 60 seconds by default and `--notify-timeout` to change that. Tested against the page as published on 2026-12-21.
 
 The page is checked before a value is used: complete rows, month by month in order, unit cent/kWh, one table, a value
-between -50 and 100 cent/kWh that does not jump by more than `--max-change` (default 50 percent) from the month before
+between -50 and 100 cent/kWh that does not jump by more than `--max-factor` (default 5, up or down) from the month before
 (from the price Home Assistant holds, if the table has only one month with a value), a month between one month ahead and
 three months behind the current date including the year, and a download that ends properly.
 

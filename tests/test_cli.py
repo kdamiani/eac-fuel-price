@@ -101,15 +101,22 @@ class PrintOnlyTest(unittest.TestCase):
         self.assertEqual(late.out, fine.out)
 
     def test_the_largest_allowed_change_can_be_raised(self) -> None:
-        jump = PAGE.replace("9,6314", "19,6314")  # from 9.7312 the month before
+        jump = PAGE.replace("9,6314", "49,6314")  # more than five times the 9.7312 of the month before
         with FakeServer(page=jump.encode()) as server:
             refused = run(server)
-            allowed = run(server, "--max-change", "150")
+            allowed = run(server, "--max-factor", "6")
         self.assertEqual(refused.code, 1)
-        self.assertIn("jumped from 9.7312 to 19.6314", refused.err)
-        self.assertIn("--max-change", refused.err)
+        self.assertIn("jumped from 9.7312 to 49.6314", refused.err)
+        self.assertIn("more than the allowed factor of 5; if", refused.err)
+        self.assertIn("--max-factor", refused.err)
         self.assertEqual(allowed.code, 0, allowed.err)
-        self.assertIn("fuel adjustment 19.6314 c/kWh", allowed.out)
+        self.assertIn("fuel adjustment 49.6314 c/kWh", allowed.out)
+
+    def test_four_times_the_month_before_passes_by_default(self) -> None:
+        with FakeServer(page=PAGE.replace("9,6314", "38,0314").encode()) as server:  # from 9.7312 the month before
+            result = run(server)
+        self.assertEqual(result.code, 0, result.err)
+        self.assertIn("fuel adjustment 38.0314 c/kWh", result.out)
 
 
 class UsageTest(unittest.TestCase):
@@ -215,10 +222,13 @@ class UsageTest(unittest.TestCase):
                 self.assertIn("unrecognized arguments: " + shown, result.err)
                 self.assertNotIn("SECRET", result.err + result.out)
 
-    def test_max_change_must_be_a_positive_number(self) -> None:
-        for value in ("0", "-5", "nan", "inf", "abc", ""):
+    def test_max_factor_must_be_a_number_above_one(self) -> None:
+        for value in ("1", "0.5", "0", "-5", "nan", "inf", "abc", ""):
             with self.subTest(value=value):
-                self.assert_usage_error(["--max-change", value], "--max-change")
+                self.assert_usage_error(["--max-factor", value], "--max-factor")
+
+    def test_the_old_option_name_is_gone(self) -> None:
+        self.assert_usage_error(["--max-change", "50"], "unrecognized arguments")
 
     def test_unknown_voltage_and_missing_tariff(self) -> None:
         self.assert_usage_error(["--voltage", "ultra"], "invalid choice")
@@ -362,18 +372,18 @@ class SingleMonthTest(unittest.TestCase):
         self.assertEqual(len(server.writes), 1)
 
     def test_a_value_that_is_far_from_what_home_assistant_holds_is_refused(self) -> None:
-        for price in ("96,314", "0,00", "0,096314", "29,0"):
+        for price in ("96,314", "0,00", "0,096314", "49,9"):
             with self.subTest(price=price):
                 result, server = self.single(price, "0.3358")
                 self.assertEqual(result.code, 1, result.out)
                 self.assertRegex(
                     result.err, r"jumped from 9\.63\d* to .* c/kWh \(the table has no earlier month; the price now in"
                 )
-                self.assertIn("--max-change", result.err)
+                self.assertIn("--max-factor", result.err)
                 self.assertEqual(server.writes, [])
 
     def test_the_limit_can_be_raised(self) -> None:
-        result, server = self.single("29,0", "0.3358", "--max-change", "400")
+        result, server = self.single("49,9", "0.3358", "--max-factor", "6")
         self.assertEqual(result.code, 0, result.err)
         self.assertEqual(len(server.writes), 1)
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from eac_fuel_price import __version__, _http
 from eac_fuel_price.eac import (
-    DEFAULT_MAX_CHANGE,
+    DEFAULT_MAX_FACTOR,
     DEFAULT_URL,
     VOLTAGES,
     EacError,
@@ -80,13 +80,13 @@ def _seconds(text: str) -> int:
     return value
 
 
-def _percent(text: str) -> float:
+def _factor(text: str) -> float:
     try:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError("must be a number") from None
-    if not math.isfinite(value) or value <= 0:
-        raise argparse.ArgumentTypeError("must be a number above 0")
+    if not math.isfinite(value) or value <= 1:
+        raise argparse.ArgumentTypeError("must be a number above 1")
     return value
 
 
@@ -102,12 +102,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--voltage", choices=[v.lower() for v in VOLTAGES], default="low", help="default: low")
     parser.add_argument("--source-url", type=_source_url, default=DEFAULT_URL, help="page with the table (for testing)")
     parser.add_argument(
-        "--max-change",
-        type=_percent,
-        default=DEFAULT_MAX_CHANGE,
-        metavar="PERCENT",
-        help="refuse a fuel adjustment that differs from the month before by more than this "
-        f"(default {DEFAULT_MAX_CHANGE:g})",
+        "--max-factor",
+        type=_factor,
+        default=DEFAULT_MAX_FACTOR,
+        metavar="FACTOR",
+        help="refuse a fuel adjustment that is more than this many times, or less than one over this many times, "
+        f"the month before (default {DEFAULT_MAX_FACTOR:g})",
     )
     parser.add_argument(
         "--ha-url", type=_ha_url, help="Home Assistant base URL, for example http://homeassistant.local:8123"
@@ -186,7 +186,7 @@ def _differs(price: float, current: float) -> bool:
 
 def _run(args: argparse.Namespace) -> int:
     tariff = load_tariff(args.tariff)
-    adjustment = latest_fuel_adjustment(fetch(args.source_url), args.voltage, max_change=args.max_change)
+    adjustment = latest_fuel_adjustment(fetch(args.source_url), args.voltage, max_factor=args.max_factor)
     if adjustment.behind_months >= WARN_BEHIND_MONTHS:
         print(
             f"eac-fuel-price: warning: the newest value is for {adjustment.bimonthly}, "
@@ -213,7 +213,7 @@ def _run(args: argparse.Namespace) -> int:
             check_change(
                 implied,
                 adjustment.cents_per_kwh,
-                args.max_change,
+                args.max_factor,
                 f"the table has no earlier month; the price now in Home Assistant stands for {implied:.4f}",
             )
         except EacError as error:

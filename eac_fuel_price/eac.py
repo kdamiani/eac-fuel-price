@@ -21,8 +21,9 @@ DEFAULT_URL = "https://www.eac.com.cy/en/supply/for-the-house/electricity-tariff
 VOLTAGES = ("HIGH", "MEDIUM", "LOW")
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 FETCH_SECONDS = 60.0
-DEFAULT_MAX_CHANGE = 50.0
-MIN_ALLOWED_CHANGE = 1.0  # cent/kWh, so that a small value cannot trip the percentage rule
+# the real moves of 2026 were a factor of 3.1 down and 1.5 up; a shifted comma is a factor of 10
+DEFAULT_MAX_FACTOR = 5.0
+MIN_ALLOWED_CHANGE = 1.0  # cent/kWh, so that a small value cannot trip the factor rule
 MAX_BEHIND_MONTHS = 3
 MONTHS = [
     "january",
@@ -175,17 +176,25 @@ def _calendar(labels: list[_Label]) -> list[int] | None:
     return calendar
 
 
-def check_change(before: float, after: float, max_change: float, reference: str = "the month before") -> None:
-    """Refuse a move of more than `max_change` percent, unless it is no more than 1 cent/kWh.
+def check_change(before: float, after: float, max_factor: float, reference: str = "the month before") -> None:
+    """Refuse a move to more than `max_factor` times, or less than one over `max_factor` times, the earlier value.
+
+    A move that changes the sign or reaches zero is refused too. None of this applies to a move of no more than
+    1 cent/kWh. A factor and not a percentage, because a percentage cannot say both "up to five times" and
+    "down to a fifth": a drop is never more than 100 percent, so a limit that lets the real moves through would
+    not catch a comma shifted to the left.
 
     Decimal, because the values are decimal numbers and a change of exactly 1.00 is allowed: with floats,
     2.2 - 1.2 is 1.0000000000000002.
     """
     old, new = Decimal(repr(before)), Decimal(repr(after))
-    if abs(new - old) > max(Decimal(repr(MIN_ALLOWED_CHANGE)), abs(old) * Decimal(repr(max_change)) / 100):
+    if abs(new - old) <= Decimal(repr(MIN_ALLOWED_CHANGE)):
+        return
+    factor = Decimal(repr(max_factor))
+    if old * new <= 0 or abs(new) > factor * abs(old) or abs(old) > factor * abs(new):
         raise EacError(
-            f"fuel adjustment jumped from {before} to {after} c/kWh ({reference}), more than the allowed change "
-            f"({max_change:g} percent); if the EAC really changed it that much, run again with --max-change"
+            f"fuel adjustment jumped from {before} to {after} c/kWh ({reference}), more than the allowed factor "
+            f"of {max_factor:g}; if the EAC really changed it that much, run again with --max-factor"
         )
 
 
@@ -194,12 +203,12 @@ def latest_fuel_adjustment(
     voltage: str = "LOW",
     *,
     today: datetime.date | None = None,
-    max_change: float = DEFAULT_MAX_CHANGE,
+    max_factor: float = DEFAULT_MAX_FACTOR,
 ) -> FuelAdjustment:
     """The newest value of the page's table for one voltage level, in cent/kWh.
 
     It must fit what the table has looked like so far: every row complete, the rows month by month, the value in
-    cent/kWh, no jump of more than `max_change` percent (but at least 1 cent/kWh) from the month before, and the
+    cent/kWh, no jump of more than the factor `max_factor` (but at least 1 cent/kWh) from the month before, and the
     newest month no more than three months behind `today` (default: the current date). If the table has only one
     month with a value there is nothing to compare with: `compared` is then False, and the caller should compare the
     value with what it used before.
@@ -235,7 +244,7 @@ def latest_fuel_adjustment(
     if not -50 < cents < 100:
         raise EacError(f"implausible fuel adjustment {cents} c/kWh")
     if compared := len(priced) > 1:
-        check_change(_number(rows[priced[-2]].price), cents, max_change)
+        check_change(_number(rows[priced[-2]].price), cents, max_factor)
     calendar = _calendar(labels)
     if calendar is not None:
         behind = today.year * 12 + today.month - 1 - calendar[index]
