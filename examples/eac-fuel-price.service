@@ -5,9 +5,16 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# Run as a normal user that can read the tariff file and the token file (mode 600).
+# Run as a normal user that can read the tariff file and the token file (the README shows how to create them).
 User=eac
+TimeoutStartSec=300
+# Change the path to where you installed the program (see Install in the README).
 ExecStart=/usr/local/bin/eac-fuel-price \
     --tariff /etc/eac-fuel-price/tariff.toml \
     --ha-url http://homeassistant.local:8123 \
     --ha-token-file /etc/eac-fuel-price/ha-token
+# The tool writes no files. Remove ProtectHome if a notify command or a file it needs lives in a home directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

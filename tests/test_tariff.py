@@ -42,6 +42,11 @@ class LoadTariffTest(unittest.TestCase):
         tariff = self.load("vat = 0\n[taxable]\nenergy = 1\n")
         self.assertEqual((tariff.vat, tariff.taxable, tariff.untaxed), (0.0, {"energy": 1.0}, {}))
 
+    def test_a_component_of_zero_is_fine(self) -> None:
+        # a charge that does not apply to you is a 0, not a reason to delete the line
+        tariff = self.load("vat = 0.05\n[taxable]\nenergy = 0.2\npso = 0\n[untaxed]\nfund = 0.0\n")
+        self.assertEqual((tariff.taxable, tariff.untaxed), ({"energy": 0.2, "pso": 0.0}, {"fund": 0.0}))
+
     def test_vat_must_be_a_rate_not_a_percentage(self) -> None:
         self.assert_rejected("vat = 5\n[taxable]\na = 0.1\n", "vat must be a rate between 0 and 1")
 
@@ -65,6 +70,24 @@ class LoadTariffTest(unittest.TestCase):
 
     def test_broken_toml(self) -> None:
         self.assert_rejected("vat = [", "tariff.toml")
+
+    def test_vat_boundaries(self) -> None:
+        for vat in ("1", "-0.1", "nan", '"0.05"', "true", "false"):
+            with self.subTest(vat=vat):
+                self.assert_rejected(f"vat = {vat}\n[taxable]\na = 0.1\n", "vat must be a rate")
+
+    def test_a_byte_order_mark_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tariff.toml"
+            path.write_bytes(b"\xef\xbb\xbf" + VALID.encode())
+            self.assertEqual(load_tariff(path).vat, 0.05)
+
+    def test_a_file_that_is_not_utf8_text(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tariff.toml"
+            path.write_bytes(b"\xff\xfevat = 0.05")
+            with self.assertRaisesRegex(TariffError, "is not a UTF-8 text file"):
+                load_tariff(path)
 
     def test_missing_file(self) -> None:
         with self.assertRaisesRegex(TariffError, "reading .* failed: FileNotFoundError"):
@@ -90,3 +113,7 @@ class PriceTest(unittest.TestCase):
             price_per_kwh(Tariff(0.0, {"a": 0.0}, {}), 0.0)
         with self.assertRaisesRegex(TariffError, "implausible price"):
             price_per_kwh(Tariff(0.0, {"a": 7.0}, {}), 0.0)
+        with self.assertRaisesRegex(TariffError, "implausible price"):
+            price_per_kwh(Tariff(0.0, {"a": 5.0}, {}), 0.0)
+        self.assertEqual(price_per_kwh(Tariff(0.0, {"a": 4.9}, {}), 0.0), 4.9)
+        self.assertEqual(price_per_kwh(Tariff(0.0, {"a": 0.0001}, {}), 0.0), 0.0001)

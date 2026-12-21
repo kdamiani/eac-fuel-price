@@ -3,7 +3,12 @@ __pycache__/
 .DS_Store
 .mypy_cache/
 .ruff_cache/
-examples/secrets/
+.venv/
 *.egg-info/
 build/
 dist/
+# a tariff file with your own numbers and a token must never end up in a commit
+/tariff.toml
+/ha-token
+/.ha-token
+.env

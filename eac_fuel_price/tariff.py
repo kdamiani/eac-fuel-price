@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from eac_fuel_price.errors import EacFuelPriceError
 
-class TariffError(ValueError):
+
+class TariffError(EacFuelPriceError):
     """The tariff file is missing, unreadable or inconsistent."""
 
 
@@ -36,11 +38,13 @@ def _components(data: dict[str, Any], section: str, *, required: bool) -> dict[s
 
 def load_tariff(path: Path) -> Tariff:
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except tomllib.TOMLDecodeError as error:
         raise TariffError(f"{path}: {error}") from error
     except OSError as error:
         raise TariffError(f"reading {path} failed: {type(error).__name__}: {error}") from error
+    except UnicodeError:
+        raise TariffError(f"{path} is not a UTF-8 text file") from None
     unknown = set(data) - {"vat", "taxable", "untaxed"}
     if unknown:
         raise TariffError(f"{path}: unknown keys {', '.join(sorted(unknown))}")
@@ -52,6 +56,11 @@ def load_tariff(path: Path) -> Tariff:
         taxable=_components(data, "taxable", required=True),
         untaxed=_components(data, "untaxed", required=False),
     )
+
+
+def fuel_cents_in(tariff: Tariff, price: float) -> float:
+    """The fuel adjustment (cent/kWh) that leads to this price: price_per_kwh() the other way, without rounding."""
+    return ((price - sum(tariff.untaxed.values())) / (1 + tariff.vat) - sum(tariff.taxable.values())) * 100
 
 
 def price_per_kwh(tariff: Tariff, fuel_cents_per_kwh: float) -> float:

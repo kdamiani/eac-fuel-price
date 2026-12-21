@@ -1,0 +1,4 @@
+include CHANGELOG.md SECURITY.md
+graft examples
+graft tests
+global-exclude *.py[cod] __pycache__
