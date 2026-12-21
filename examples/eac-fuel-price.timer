@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily check of the EAC fuel adjustment
+
+[Timer]
+# The EAC publishes once a month; checking daily picks it up the day after, and Persistent catches a missed run.
+OnCalendar=*-*-* 07:15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Update the electricity price helper in Home Assistant from the EAC fuel adjustment
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Run as a normal user that can read the tariff file and the token file (mode 600).
+User=eac
+ExecStart=/usr/local/bin/eac-fuel-price \
+    --tariff /etc/eac-fuel-price/tariff.toml \
+    --ha-url http://homeassistant.local:8123 \
+    --ha-token-file /etc/eac-fuel-price/ha-token

@@ -1,0 +1,14 @@
+# Example tariff: the per-kWh components of one Cypriot domestic bill from 2026, in EUR per kWh.
+# Replace every value with the ones on YOUR bill. Tariffs, taxes and fees change.
+
+vat = 0.05 # VAT rate on electricity as a fraction: 0.05 means 5 %
+
+# Components VAT applies to. The monthly fuel adjustment from the EAC page is added to these automatically.
+[taxable]
+generation = 0.1789
+network = 0.0393
+public_service_obligations = 0.00051
+
+# Components charged on top of the VAT-inclusive sum. This section may be left out.
+[untaxed]
+res_fund = 0.005

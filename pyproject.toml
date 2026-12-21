@@ -1,0 +1,36 @@
+[project]
+name = "eac-fuel-price"
+description = "Keeps your electricity price in Home Assistant at the current fuel adjustment of the Electricity Authority of Cyprus"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["version"]
+
+[project.scripts]
+eac-fuel-price = "eac_fuel_price.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["eac_fuel_price"]
+
+[tool.setuptools.dynamic]
+version = { attr = "eac_fuel_price.__version__" }
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "BLE", "C4", "S", "UP", "RET", "SIM", "PIE", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "S310", "S603", "RUF012"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["eac_fuel_price"]
