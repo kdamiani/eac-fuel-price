@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A manual run scans the whole history with gitleaks. A push of a root commit cannot be scanned
+  # by the action (it asks git for the parent of the first commit), so the first run needs this.
+  workflow_dispatch:
 
 permissions:
   contents: read
