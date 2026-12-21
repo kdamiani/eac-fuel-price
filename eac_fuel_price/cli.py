@@ -110,6 +110,12 @@ def _parser() -> argparse.ArgumentParser:
         f"the month before (default {DEFAULT_MAX_FACTOR:g})",
     )
     parser.add_argument(
+        "--allow-sign-change",
+        action="store_true",
+        help="also accept a move through zero, or to or from it, which is refused by default "
+        "(a value of 1 cent/kWh or less from the month before is always accepted)",
+    )
+    parser.add_argument(
         "--ha-url", type=_ha_url, help="Home Assistant base URL, for example http://homeassistant.local:8123"
     )
     parser.add_argument("--ha-token-file", type=Path, help="file with a long-lived access token (or set HA_TOKEN)")
@@ -186,7 +192,12 @@ def _differs(price: float, current: float) -> bool:
 
 def _run(args: argparse.Namespace) -> int:
     tariff = load_tariff(args.tariff)
-    adjustment = latest_fuel_adjustment(fetch(args.source_url), args.voltage, max_factor=args.max_factor)
+    adjustment = latest_fuel_adjustment(
+        fetch(args.source_url),
+        args.voltage,
+        max_factor=args.max_factor,
+        allow_sign_change=args.allow_sign_change,
+    )
     if adjustment.behind_months >= WARN_BEHIND_MONTHS:
         print(
             f"eac-fuel-price: warning: the newest value is for {adjustment.bimonthly}, "
@@ -215,6 +226,7 @@ def _run(args: argparse.Namespace) -> int:
                 adjustment.cents_per_kwh,
                 args.max_factor,
                 f"the table has no earlier month; the price now in Home Assistant stands for {implied:.4f}",
+                allow_sign_change=args.allow_sign_change,
             )
         except EacError as error:
             raise EacError(

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import itertools
+import math
 import re
 from dataclasses import dataclass
 from decimal import Decimal
@@ -176,25 +177,48 @@ def _calendar(labels: list[_Label]) -> list[int] | None:
     return calendar
 
 
-def check_change(before: float, after: float, max_factor: float, reference: str = "the month before") -> None:
+def _require_factor(max_factor: float) -> None:
+    if not math.isfinite(max_factor) or max_factor <= 1:
+        raise ValueError(f"max_factor must be a finite number above 1, not {max_factor!r}")
+
+
+def check_change(
+    before: float,
+    after: float,
+    max_factor: float,
+    reference: str = "the month before",
+    *,
+    allow_sign_change: bool = False,
+) -> None:
     """Refuse a move to more than `max_factor` times, or less than one over `max_factor` times, the earlier value.
 
-    A move that changes the sign or reaches zero is refused too. None of this applies to a move of no more than
-    1 cent/kWh. A factor and not a percentage, because a percentage cannot say both "up to five times" and
-    "down to a fifth": a drop is never more than 100 percent, so a limit that lets the real moves through would
-    not catch a comma shifted to the left.
+    A move through zero, or to or from it, has no factor and is refused unless `allow_sign_change` says it is
+    wanted; then it is taken whatever its size, and the range check of the caller is all that is left. None of
+    this applies to a move of no more than 1 cent/kWh. A factor and not a percentage, because a percentage cannot
+    say both "up to five times" and "down to a fifth": a drop is never more than 100 percent, so a limit that lets
+    the real moves through would not catch a comma shifted to the left.
 
-    Decimal, because the values are decimal numbers and a change of exactly 1.00 is allowed: with floats,
-    2.2 - 1.2 is 1.0000000000000002.
+    Decimal, because the values are decimal numbers and the limits are exact: a move of 1.0 and a factor of
+    exactly `max_factor` are allowed, which the float quotient of 0.2568 and 1.284 (5.000000000000001) would
+    refuse.
     """
+    _require_factor(max_factor)
     old, new = Decimal(repr(before)), Decimal(repr(after))
     if abs(new - old) <= Decimal(repr(MIN_ALLOWED_CHANGE)):
         return
+    moved = f"fuel adjustment jumped from {before} to {after} c/kWh ({reference})"
+    if old * new <= 0:
+        if not allow_sign_change:
+            raise EacError(
+                f"{moved}; a move through zero, or to or from it, is refused; if the EAC really did that, "
+                "run again with --allow-sign-change"
+            )
+        return
     factor = Decimal(repr(max_factor))
-    if old * new <= 0 or abs(new) > factor * abs(old) or abs(old) > factor * abs(new):
+    if abs(new) > factor * abs(old) or abs(old) > factor * abs(new):
         raise EacError(
-            f"fuel adjustment jumped from {before} to {after} c/kWh ({reference}), more than the allowed factor "
-            f"of {max_factor:g}; if the EAC really changed it that much, run again with --max-factor"
+            f"{moved}, more than the allowed factor of {max_factor:g}; "
+            "if the EAC really changed it that much, run again with --max-factor"
         )
 
 
@@ -204,15 +228,17 @@ def latest_fuel_adjustment(
     *,
     today: datetime.date | None = None,
     max_factor: float = DEFAULT_MAX_FACTOR,
+    allow_sign_change: bool = False,
 ) -> FuelAdjustment:
     """The newest value of the page's table for one voltage level, in cent/kWh.
 
     It must fit what the table has looked like so far: every row complete, the rows month by month, the value in
-    cent/kWh, no jump of more than the factor `max_factor` (but at least 1 cent/kWh) from the month before, and the
-    newest month no more than three months behind `today` (default: the current date). If the table has only one
-    month with a value there is nothing to compare with: `compared` is then False, and the caller should compare the
-    value with what it used before.
+    cent/kWh, no jump of more than the factor `max_factor` (but at least 1 cent/kWh) from the month before, no move
+    through zero or to or from it unless `allow_sign_change`, and the newest month no more than three months behind
+    `today` (default: the current date). If the table has only one month with a value there is nothing to compare
+    with: `compared` is then False, and the caller should compare the value with what it used before.
     """
+    _require_factor(max_factor)
     voltage = voltage.upper()
     if voltage not in VOLTAGES:
         raise EacError(f"voltage must be one of {', '.join(VOLTAGES)}")
@@ -244,7 +270,7 @@ def latest_fuel_adjustment(
     if not -50 < cents < 100:
         raise EacError(f"implausible fuel adjustment {cents} c/kWh")
     if compared := len(priced) > 1:
-        check_change(_number(rows[priced[-2]].price), cents, max_factor)
+        check_change(_number(rows[priced[-2]].price), cents, max_factor, allow_sign_change=allow_sign_change)
     calendar = _calendar(labels)
     if calendar is not None:
         behind = today.year * 12 + today.month - 1 - calendar[index]

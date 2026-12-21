@@ -9,7 +9,7 @@ from tests.helpers import FIXTURE, HEADER, SYNTHETIC_TODAY, TODAY, FakeServer, m
 PAGE = FIXTURE.read_text(encoding="utf-8")
 
 
-def run(*rows: str, today: datetime.date = SYNTHETIC_TODAY, **kwargs: float) -> FuelAdjustment:
+def run(*rows: str, today: datetime.date = SYNTHETIC_TODAY, **kwargs: float | bool) -> FuelAdjustment:
     return latest_fuel_adjustment(page(*rows), today=today, **kwargs)
 
 
@@ -196,9 +196,21 @@ class ValueChecksTest(unittest.TestCase):
         self.assertEqual(run(*months(["-10,0", "-2,0"])).cents_per_kwh, -2.0)
         self.assert_fails(page(*months(["-10,0", "-1,9"])), "jumped from -10.0 to -1.9")
 
-    def test_a_change_of_sign_is_refused(self) -> None:
-        self.assert_fails(page(*months(["3,0", "-3,0"])), "jumped from 3.0 to -3.0")
-        self.assert_fails(page(*months(["-3,0", "3,0"])), "jumped from -3.0 to 3.0")
+    def test_a_change_of_sign_is_refused_unless_it_is_allowed(self) -> None:
+        self.assert_fails(page(*months(["3,0", "-3,0"])), "jumped from 3.0 to -3.0.*run again with --allow-sign-change")
+        self.assert_fails(page(*months(["-3,0", "3,0"])), "jumped from -3.0 to 3.0.*run again with --allow-sign-change")
+        self.assertEqual(run(*months(["3,0", "-3,0"]), allow_sign_change=True).cents_per_kwh, -3.0)
+        self.assertEqual(run(*months(["-3,0", "3,0"]), allow_sign_change=True).cents_per_kwh, 3.0)
+
+    def test_a_move_to_or_from_zero_is_refused_unless_it_is_allowed(self) -> None:
+        self.assert_fails(page(*months(["9,7312", "9,6000", "0,00"])), "to 0.0.*--allow-sign-change")
+        self.assert_fails(page(*months(["0,00", "3,0"])), "from 0.0 to 3.0.*--allow-sign-change")
+        self.assertEqual(run(*months(["0,00", "3,0"]), allow_sign_change=True).cents_per_kwh, 3.0)
+        self.assertEqual(run(*months(["3,0", "0,00"]), allow_sign_change=True).cents_per_kwh, 0.0)
+
+    def test_the_plausible_range_still_applies_when_a_sign_change_is_allowed(self) -> None:
+        with self.assertRaisesRegex(EacError, "implausible fuel adjustment 100.0"):
+            run(*months(["-3,0", "100,0"]), allow_sign_change=True)
 
     def test_small_values_may_change_by_one_cent(self) -> None:
         self.assertEqual(run(*months(["0,5", "1,5"])).cents_per_kwh, 1.5)
@@ -211,6 +223,14 @@ class ValueChecksTest(unittest.TestCase):
         self.assert_fails(html, "run again with --max-factor")
         self.assertEqual(run(*months(["10,0", "60,0"]), max_factor=6).cents_per_kwh, 60.0)
         self.assert_fails(html, "jumped", max_factor=5.9)
+
+    def test_a_factor_that_is_not_a_factor_is_an_error_of_the_caller(self) -> None:
+        html = page(*months(["10,0", "20,0"]))
+        for factor in (1, 0.5, 0, -5, float("nan"), float("inf")):
+            with self.subTest(factor=factor), self.assertRaisesRegex(ValueError, "max_factor must be"):
+                latest_fuel_adjustment(html, today=SYNTHETIC_TODAY, max_factor=factor)
+        with self.assertRaisesRegex(ValueError, "max_factor must be"):  # also with a single row to compare
+            latest_fuel_adjustment(page(*months(["10,0"])), today=SYNTHETIC_TODAY, max_factor=1)
 
     def test_a_single_row_has_nothing_to_compare_with_but_must_be_plausible(self) -> None:
         self.assertEqual(run(*months(["7,5"])).cents_per_kwh, 7.5)
@@ -238,15 +258,45 @@ class ValueChecksTest(unittest.TestCase):
 
 class CheckChangeTest(unittest.TestCase):
     def test_a_change_of_exactly_one_cent_is_allowed_whatever_the_floats_say(self) -> None:
-        self.assertGreater(abs(2.2 - 1.2), 1.0)  # the reason for Decimal: as floats this looks like more than 1.0
-        eac.check_change(1.2, 2.2, 50)
-        eac.check_change(2.2, 1.2, 5)
-        eac.check_change(1.2, 2.2, 5)
-        # 1.1 - 0.1 is 1.0000000000000000833 with binary floats, and a factor of 11 is far beyond the limit
-        eac.check_change(0.1, 1.1, 5)
-        eac.check_change(1.1, 0.1, 5)
+        # as floats, 2.2 - 1.2 is 1.0000000000000002, and with a limit of 1.5 times the move is not covered by the
+        # factor either (2.2 / 1.2 is 1.83), so only the exact subtraction lets it through
+        self.assertGreater(abs(2.2 - 1.2), 1.0)
+        self.assertGreater(2.2, 1.5 * 1.2)
+        eac.check_change(1.2, 2.2, 1.5)
+        eac.check_change(2.2, 1.2, 1.5)
+        eac.check_change(0.1, 1.1, 1.5)
+        eac.check_change(1.1, 0.1, 1.5)
         with self.assertRaisesRegex(EacError, "jumped from 0.4 to 1.5 c/kWh"):
             eac.check_change(0.4, 1.5, 2)
+
+    def test_a_change_of_exactly_the_factor_is_allowed_whatever_the_floats_say(self) -> None:
+        # as floats, 1.284 / 0.2568 is 5.000000000000001, which would be refused at a factor of 5
+        self.assertGreater(1.284 / 0.2568, 5)
+        eac.check_change(0.2568, 1.284, 5)
+        eac.check_change(1.284, 0.2568, 5)
+        with self.assertRaises(EacError):
+            eac.check_change(0.2568, 1.2841, 5)
+        with self.assertRaises(EacError):
+            eac.check_change(1.2841, 0.2568, 5)
+
+    def test_a_move_through_zero_is_refused_whatever_the_factor(self) -> None:
+        for before, after in ((1.5, -0.6), (2.0, -1.5), (-3.0, 2.0), (0.0, 3.0), (3.0, 0.0), (-3.0, 0.0), (0.0, -3.0)):
+            with self.subTest(before=before, after=after):
+                with self.assertRaisesRegex(EacError, "through zero.*--allow-sign-change") as caught:
+                    eac.check_change(before, after, 1e300)
+                self.assertNotIn("--max-factor", str(caught.exception))
+                eac.check_change(before, after, 5, allow_sign_change=True)
+
+    def test_allowing_a_sign_change_does_not_lift_the_factor_for_the_same_sign(self) -> None:
+        with self.assertRaisesRegex(EacError, "factor of 5"):
+            eac.check_change(10.0, 51.0, 5, allow_sign_change=True)
+        with self.assertRaisesRegex(EacError, "factor of 5"):
+            eac.check_change(-10.0, -51.0, 5, allow_sign_change=True)
+
+    def test_a_factor_that_is_not_a_factor_is_refused(self) -> None:
+        for factor in (1, 0.5, 0, -5, float("nan"), float("inf")):
+            with self.subTest(factor=factor), self.assertRaisesRegex(ValueError, "max_factor must be"):
+                eac.check_change(10.0, 20.0, factor)
 
     def test_the_factor_limit_applies_above_one_cent(self) -> None:
         eac.check_change(10.0, 50.0, 5)
@@ -266,7 +316,9 @@ class CheckChangeTest(unittest.TestCase):
             eac.check_change(10.0, 25.1, 2.5)
 
     def test_the_message_says_what_was_compared(self) -> None:
-        with self.assertRaisesRegex(EacError, r"\(the month before\).*factor of 5; if.*--max-factor"):
+        with self.assertRaisesRegex(
+            EacError, r"\(the month before\), more than the allowed factor of 5; if.*--max-factor"
+        ):
             eac.check_change(1.0, 9.0, 5)
         with self.assertRaisesRegex(EacError, r"\(what Home Assistant holds\)"):
             eac.check_change(1.0, 9.0, 5, "what Home Assistant holds")

@@ -112,7 +112,21 @@ class PrintOnlyTest(unittest.TestCase):
         self.assertEqual(allowed.code, 0, allowed.err)
         self.assertIn("fuel adjustment 49.6314 c/kWh", allowed.out)
 
-    def test_four_times_the_month_before_passes_by_default(self) -> None:
+    def test_a_move_through_zero_has_its_own_option_and_message(self) -> None:
+        crossing = PAGE.replace("9,6314", "-0,6314")  # from 9.7312 the month before: 10.4 cent/kWh through zero
+        with FakeServer(page=crossing.encode()) as server:
+            refused = run(server)
+            factor = run(server, "--max-factor", "1000")
+            allowed = run(server, "--allow-sign-change")
+        for result in (refused, factor):
+            self.assertEqual(result.code, 1)
+            self.assertIn("jumped from 9.7312 to -0.6314", result.err)
+            self.assertIn("--allow-sign-change", result.err)
+            self.assertNotIn("--max-factor", result.err)
+        self.assertEqual(allowed.code, 0, allowed.err)
+        self.assertIn("fuel adjustment -0.6314 c/kWh", allowed.out)
+
+    def test_just_under_four_times_the_month_before_passes_by_default(self) -> None:
         with FakeServer(page=PAGE.replace("9,6314", "38,0314").encode()) as server:  # from 9.7312 the month before
             result = run(server)
         self.assertEqual(result.code, 0, result.err)
@@ -379,8 +393,13 @@ class SingleMonthTest(unittest.TestCase):
                 self.assertRegex(
                     result.err, r"jumped from 9\.63\d* to .* c/kWh \(the table has no earlier month; the price now in"
                 )
-                self.assertIn("--max-factor", result.err)
+                self.assertIn("--allow-sign-change" if price == "0,00" else "--max-factor", result.err)
                 self.assertEqual(server.writes, [])
+
+    def test_a_move_through_zero_from_what_home_assistant_holds_can_be_allowed(self) -> None:
+        result, server = self.single("0,00", "0.3358", "--allow-sign-change")
+        self.assertEqual(result.code, 0, result.err)
+        self.assertEqual(len(server.writes), 1)
 
     def test_the_limit_can_be_raised(self) -> None:
         result, server = self.single("49,9", "0.3358", "--max-factor", "6")

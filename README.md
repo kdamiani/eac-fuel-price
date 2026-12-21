@@ -41,11 +41,15 @@ helper keeps its old value.
 - The price column is in cent/kWh, the number is written the way the EAC writes it (`9,6314`), and it lies between -50
   and 100.
 - It is no more than five times, and no less than a fifth, of the month before, or differs from it by no more than
-  1 cent/kWh. A shifted comma (a factor of 10) or a placeholder `0,00` fails here, the real moves of 2026 (down to a
-  third in May, up by half in June) do not. If the EAC really changes the value that much, run once with
-  `--max-factor 8` (or another factor above 1). If the table has only one month with a value, there is no month before; the tool then compares
-  with the price that Home Assistant holds now, taken back to a fuel adjustment with your tariff. An empty or unknown
-  helper has nothing to compare, so the value is taken as it is, apart from the other checks.
+  1 cent/kWh. A shifted comma (a factor of 10) fails here, the real moves of 2026 (down to a third in May, up by half
+  in June) do not. If the EAC really changes the value that much, run once with `--max-factor 8` (any factor above
+  the default of 5 loosens the check; one between 1 and 5 tightens it).
+- It does not go through zero, and it neither starts at nor ends at zero (apart from a move of 1 cent/kWh or less):
+  a placeholder `0,00` fails here, and a factor cannot be told for a move through zero. If the EAC really does that,
+  run once with `--allow-sign-change`; the move is then taken whatever its size, and only the range above applies.
+- If the table has only one month with a value, there is no month before; the tool then compares with the price that
+  Home Assistant holds now, taken back to a fuel adjustment with your tariff, by the same two rules. An empty or
+  unknown helper has nothing to compare, so the value is taken as it is, apart from the other checks.
 - The newest month is at most three months behind the current date (or one month ahead, because the table already lists
   the coming month), so a page that was never updated is noticed. The last label of the table names a year, for example
   "January 2027", and the tool uses it: a page that is a year old is refused as well. From two months behind, the tool
@@ -179,7 +183,7 @@ Typical reasons:
 
 - `layout changed: ...`: the EAC changed the page, or it was cut off. Open an issue and attach the page's table.
 - `fuel adjustment jumped from X to Y c/kWh`: see "What it refuses to use". Check the EAC page; if the new value is
-  right, run with `--max-factor`.
+  right, run with `--max-factor` (or with `--allow-sign-change`, if the message says so).
 - `the newest value is for <month>, which is not close to today's month`: the EAC has not updated the page, or the clock
   of your machine is wrong. The same page two months behind only produces a warning.
 - `implausible fuel adjustment` or `implausible price`: the value was outside what the tool accepts and was not used.
